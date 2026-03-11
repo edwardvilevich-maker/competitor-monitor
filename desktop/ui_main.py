@@ -58,6 +58,8 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(700, 600)
         self.resize(800, 700)
         self.api = ClientAPI(DEFAULT_BASE_URL)
+        # Храним активные воркеры, чтобы их не уничтожали сборщиком мусора
+        self._workers: list[Worker] = []
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -138,9 +140,20 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(history_tab, "История")
 
     def _run_worker(self, fn, result_handler, error_handler, *args, **kwargs):
+        """Запустить Worker в отдельном потоке и сохранить ссылку."""
         worker = Worker(fn, *args, **kwargs)
+        self._workers.append(worker)
         worker.result.connect(result_handler)
         worker.error.connect(error_handler)
+
+        def _on_finished():
+            try:
+                if worker in self._workers:
+                    self._workers.remove(worker)
+            except Exception:
+                pass
+
+        worker.finished.connect(_on_finished)
         worker.start()
         return worker
 
@@ -159,6 +172,12 @@ class MainWindow(QMainWindow):
 
     def _on_analyze_text_done(self, data):
         self.analyze_text_btn.setEnabled(True)
+        try:
+            self._render_analyze_text_result(data)
+        except Exception as e:
+            self.text_result.setPlainText("Ошибка при выводе: " + str(e))
+
+    def _render_analyze_text_result(self, data):
         if data.get("success") and data.get("analysis"):
             a = data["analysis"]
             lines = []
@@ -176,7 +195,10 @@ class MainWindow(QMainWindow):
                 lines.append("Оценка тарифов: " + str(a["tariff_score"]) + "/10")
             self.text_result.setPlainText("\n\n".join(lines))
         else:
-            self.text_result.setPlainText("Ошибка: " + (data.get("error") or data.get("detail") or json.dumps(data)))
+            err = data.get("error") or data.get("detail")
+            if isinstance(err, list) and err and isinstance(err[0], dict):
+                err = err[0].get("msg", str(err))
+            self.text_result.setPlainText("Ошибка: " + str(err or json.dumps(data)))
 
     def on_browse_image(self):
         path, _ = QFileDialog.getOpenFileName(self, "Выберите изображение", "", "Images (*.png *.jpg *.jpeg *.gif *.webp)")
@@ -203,6 +225,12 @@ class MainWindow(QMainWindow):
 
     def _on_analyze_image_done(self, data):
         self.analyze_image_btn.setEnabled(True)
+        try:
+            self._render_analyze_image_result(data)
+        except Exception as e:
+            self.image_result.setPlainText("Ошибка при выводе: " + str(e))
+
+    def _render_analyze_image_result(self, data):
         if data.get("success") and data.get("analysis"):
             a = data["analysis"]
             lines = []
@@ -225,7 +253,10 @@ class MainWindow(QMainWindow):
                 lines.append("Оценки: " + ", ".join(scores))
             self.image_result.setPlainText("\n\n".join(lines))
         else:
-            self.image_result.setPlainText("Ошибка: " + (data.get("error") or data.get("detail") or json.dumps(data)))
+            err = data.get("error") or data.get("detail")
+            if isinstance(err, list) and err and isinstance(err[0], dict):
+                err = err[0].get("msg", str(err))
+            self.image_result.setPlainText("Ошибка: " + str(err or json.dumps(data)))
 
     def on_parse_demo(self):
         url = self.url_input.text().strip()
@@ -244,19 +275,37 @@ class MainWindow(QMainWindow):
 
     def _on_parse_demo_done(self, data):
         self.parse_btn.setEnabled(True)
-        if data.get("success") and data.get("data"):
-            d = data["data"]
-            lines = ["URL: " + d.get("url", ""), "Title: " + (d.get("title") or ""), "H1: " + (d.get("h1") or "")]
-            if d.get("first_paragraph"):
-                lines.append("Первый абзац: " + (d["first_paragraph"][:300] or "") + "...")
-            if d.get("analysis"):
-                a = d["analysis"]
-                lines.append("Резюме: " + (a.get("summary") or ""))
-            if d.get("error"):
-                lines.append("Ошибка: " + d["error"])
-            self.parse_result.setPlainText("\n".join(lines))
-        else:
-            self.parse_result.setPlainText("Ошибка: " + (data.get("error") or data.get("detail") or json.dumps(data)))
+        try:
+            if not isinstance(data, dict):
+                self.parse_result.setPlainText("Ошибка: неверный ответ сервера.")
+                return
+            if data.get("success") and data.get("data"):
+                d = data["data"]
+                if not isinstance(d, dict):
+                    d = {}
+                lines = [
+                    "URL: " + str(d.get("url", "")),
+                    "Title: " + str(d.get("title") or ""),
+                    "H1: " + str(d.get("h1") or ""),
+                ]
+                fp = d.get("first_paragraph")
+                if fp and isinstance(fp, str):
+                    lines.append("Первый абзац: " + (fp[:300] if len(fp) > 300 else fp) + ("..." if len(fp) > 300 else ""))
+                if d.get("analysis") and isinstance(d["analysis"], dict):
+                    a = d["analysis"]
+                    lines.append("Резюме: " + str(a.get("summary") or ""))
+                if d.get("error"):
+                    lines.append("Ошибка: " + str(d["error"]))
+                self.parse_result.setPlainText("\n".join(lines))
+            else:
+                err = data.get("error") or data.get("detail")
+                if isinstance(err, list) and err:
+                    err = err[0].get("msg", str(err[0])) if isinstance(err[0], dict) else str(err)
+                elif err is None:
+                    err = json.dumps(data, ensure_ascii=False)
+                self.parse_result.setPlainText("Ошибка: " + str(err))
+        except Exception as e:
+            self.parse_result.setPlainText("Ошибка при выводе результата: " + str(e))
 
     def on_parsedemo(self):
         self.parse_demo_btn.setEnabled(False)
@@ -268,18 +317,31 @@ class MainWindow(QMainWindow):
 
     def _on_parsedemo_done(self, data):
         self.parse_demo_btn.setEnabled(True)
-        if data.get("success") and data.get("items"):
+        try:
+            if not isinstance(data, dict):
+                self.parse_result.setPlainText(str(data))
+                return
+            if not data.get("success"):
+                self.parse_result.setPlainText(json.dumps(data, ensure_ascii=False, indent=2))
+                return
             lines = []
-            for item in data["items"]:
+            if data.get("comparative_analysis"):
+                lines.append("=== СРАВНИТЕЛЬНЫЙ АНАЛИЗ КОНКУРЕНТОВ ===")
+                lines.append("")
+                lines.append(data.get("comparative_analysis", ""))
+                lines.append("")
+                lines.append("--- Данные по сайтам ---")
+                lines.append("")
+            for item in data.get("items") or []:
                 lines.append("URL: " + item.get("url", ""))
                 lines.append("  Title: " + (item.get("title") or "-"))
                 lines.append("  H1: " + (item.get("h1") or "-"))
                 if item.get("error"):
-                    lines.append("  Ошибка: " + item["error"])
+                    lines.append("  Ошибка: " + str(item["error"]))
                 lines.append("")
-            self.parse_result.setPlainText("\n".join(lines))
-        else:
-            self.parse_result.setPlainText(json.dumps(data, ensure_ascii=False, indent=2))
+            self.parse_result.setPlainText("\n".join(lines) if lines else "Нет данных.")
+        except Exception as e:
+            self.parse_result.setPlainText("Ошибка при выводе: " + str(e))
 
     def on_load_history(self):
         self.history_btn.setEnabled(False)
@@ -291,23 +353,34 @@ class MainWindow(QMainWindow):
 
     def _on_history_done(self, data):
         self.history_btn.setEnabled(True)
-        items = data.get("items") or []
-        if not items:
-            self.history_result.setPlainText("История пуста.")
-        else:
-            lines = []
-            for it in items:
-                lines.append(f"[{it.get('request_type')}] {it.get('timestamp', '')}")
-                lines.append("  Запрос: " + (it.get("request_summary") or "")[:100])
-                lines.append("  Ответ: " + (it.get("response_summary") or "")[:100])
-                lines.append("")
-            self.history_result.setPlainText("\n".join(lines))
+        try:
+            items = data.get("items", []) if isinstance(data, dict) else []
+            if not items:
+                self.history_result.setPlainText("История пуста.")
+            else:
+                lines = []
+                for it in items:
+                    if not isinstance(it, dict):
+                        continue
+                    lines.append(f"[{it.get('request_type', '')}] {it.get('timestamp', '')}")
+                    lines.append("  Запрос: " + (str(it.get("request_summary") or "")[:100]))
+                    lines.append("  Ответ: " + (str(it.get("response_summary") or "")[:100]))
+                    lines.append("")
+                self.history_result.setPlainText("\n".join(lines))
+        except Exception as e:
+            self.history_result.setPlainText("Ошибка при выводе: " + str(e))
 
     def _on_api_error(self, msg):
-        QMessageBox.critical(self, "Ошибка API", msg)
+        try:
+            QMessageBox.critical(self, "Ошибка API", str(msg)[:500])
+        except Exception:
+            pass
         for btn in (self.analyze_text_btn, self.analyze_image_btn, self.parse_btn, self.parse_demo_btn, self.history_btn):
-            if hasattr(btn, "setEnabled"):
-                btn.setEnabled(True)
+            try:
+                if btn is not None:
+                    btn.setEnabled(True)
+            except Exception:
+                pass
 
 
 def main():

@@ -36,14 +36,21 @@ class Settings(BaseSettings):
         "Chrome/120.0 Safari/537.36"
     )
     selenium_headless: bool = True
-    # Список URL для Selenium /parsedemo. В .env: COMPETITOR_URLS=https://a.com,https://b.com
-    competitor_urls: List[str] = []
+    # Список URL для Selenium «Парсинг конкурентов». Переопределить в .env: COMPETITOR_URLS=https://a.com,https://b.com
+    competitor_urls: List[str] = [
+        "https://moskva.mts.ru/personal/mobilnaya-svyaz/tarifi/vse-tarifi/mobile",
+        "https://moskva.beeline.ru/customers/products/toptariffs/",
+        "https://moscow.megafon.ru/marketplace/",
+        "https://msk.t2.ru/tariffs",
+    ]
 
     @field_validator("competitor_urls", mode="before")
     @classmethod
     def parse_competitor_urls(cls, v):
         if isinstance(v, str):
             return [u.strip() for u in v.split(",") if u.strip()]
+        if v is None:
+            return None  # чтобы сработал default
         return v or []
 
     class Config:

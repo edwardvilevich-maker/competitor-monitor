@@ -4,7 +4,7 @@
 import base64
 import json
 import re
-from typing import Optional
+from typing import Any, List, Optional
 
 from openai import OpenAI
 
@@ -163,6 +163,43 @@ class OpenAIService:
 
         return await self.analyze_text(combined_text)
 
+    async def analyze_competitors_comparison(self, items: List[dict[str, Any]]) -> str:
+        """
+        Сравнительный анализ нескольких конкурентов по распарсенным данным.
+        Возвращает текст сравнительного анализа на русском.
+        """
+        if not items or not settings.openai_api_key:
+            return ""
+        parts = []
+        for i, row in enumerate(items, 1):
+            url = row.get("url", "")
+            title = row.get("title") or "—"
+            h1 = row.get("h1") or "—"
+            para = (row.get("first_paragraph") or "—")[:400]
+            err = row.get("error")
+            parts.append(
+                f"Конкурент {i} ({url}):\nTitle: {title}\nH1: {h1}\nФрагмент: {para}"
+                + (f"\nОшибка парсинга: {err}" if err else "")
+            )
+        text = "\n\n---\n\n".join(parts)
+        prompt = (
+            "Ниже приведены данные с сайтов нескольких телеком-конкурентов (тарифы/услуги). "
+            "Дай сравнительный анализ: общие черты, отличия, сильные и слабые стороны каждого, "
+            "рекомендации по позиционированию. Пиши структурированно, на русском языке."
+        )
+        try:
+            response = self.client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": "Ты — эксперт по конкурентному анализу телеком-рынка. Отвечай развёрнуто, только текстом."},
+                    {"role": "user", "content": f"{prompt}\n\n{text}"},
+                ],
+                temperature=0.5,
+                max_tokens=2000,
+            )
+            return (response.choices[0].message.content or "").strip()
+        except Exception:
+            return ""
 
 openai_service = OpenAIService()
 

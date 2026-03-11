@@ -59,7 +59,8 @@ class ClientAPI:
 
     def parsedemo(self) -> dict[str, Any]:
         """POST /parsedemo — Selenium-парсинг списка конкурентов из конфига."""
-        r = requests.post(self._url("/parsedemo"), timeout=self.timeout * 2)
+        # Долгий таймаут: 4 сайта + задержки + сравнительный анализ через OpenAI
+        r = requests.post(self._url("/parsedemo"), timeout=600)
         r.raise_for_status()
         return r.json()
 

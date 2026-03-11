@@ -138,7 +138,8 @@ async def parse_competitors_demo() -> ParseCompetitorsResponse:
     """
     Демо-эндпоинт Selenium-парсинга конкурентов.
 
-    Использует список URL из настроек и сохраняет результаты в историю.
+    Парсит все URL из настроек (config.competitor_urls), формирует сравнительный
+    анализ через OpenAI и сохраняет результат в историю.
     """
     results_raw = await asyncio.to_thread(parser_service.parse_competitors)
     items: list[CompetitorParsedResult] = []
@@ -152,15 +153,20 @@ async def parse_competitors_demo() -> ParseCompetitorsResponse:
         )
         items.append(item)
 
-        # Сохраняем в историю
-        summary = item.title or item.h1 or item.first_paragraph or "Результат парсинга конкурента"
+    comparative_analysis = ""
+    if items:
+        comparative_analysis = await openai_service.analyze_competitors_comparison(results_raw)
         history_service.add_entry(
             request_type="parse",
-            request_summary=item.url,
-            response_summary=summary[:200],
+            request_summary="Парсинг конкурентов (Selenium), " + str(len(items)) + " сайтов",
+            response_summary=(comparative_analysis[:500] + "…") if len(comparative_analysis) > 500 else comparative_analysis or "Сравнительный анализ выполнен.",
         )
 
-    return ParseCompetitorsResponse(success=bool(items), items=items)
+    return ParseCompetitorsResponse(
+        success=bool(items),
+        items=items,
+        comparative_analysis=comparative_analysis or None,
+    )
 
 
 @app.get("/history", response_model=HistoryResponse)

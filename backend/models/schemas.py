@@ -148,4 +148,5 @@ class ParseCompetitorsResponse(BaseModel):
 
     success: bool
     items: List[CompetitorParsedResult]
+    comparative_analysis: Optional[str] = None
 
